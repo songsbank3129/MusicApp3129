@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,8 +21,9 @@ import (
 )
 
 type Track struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Cover string `json:"cover,omitempty"`
 }
 type File struct {
 	Path     string
@@ -49,13 +52,21 @@ func scan() error {
 	}
 	m := map[string]File{}
 	ts := []Track{}
+	covers := map[string]string{}
+	for _, f := range items {
+		if filepath.Base(f.Path) == "cover.jpg" && f.MimeType == "image/jpeg" {
+			id := fmt.Sprintf("%x", sha256.Sum256([]byte(f.Path)))
+			m[id] = f
+			covers[filepath.Dir(f.Path)] = id
+		}
+	}
 	for _, f := range items {
 		if f.Size <= 0 || !strings.HasPrefix(f.MimeType, "audio/") {
 			continue
 		}
 		id := fmt.Sprintf("%x", sha256.Sum256([]byte(f.Path)))
 		m[id] = f
-		ts = append(ts, Track{id, f.Path})
+		ts = append(ts, Track{id, f.Path, covers[filepath.Dir(f.Path)]})
 	}
 	mu.Lock()
 	files = m
@@ -68,6 +79,10 @@ func scan() error {
 var slots = make(chan struct{}, 4)
 
 func serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/album" {
+		upload(w, r)
+		return
+	}
 	if r.URL.Path == "/health" {
 		w.Write([]byte("Ready"))
 		return
@@ -160,7 +175,7 @@ func main() {
 	}
 	config = tmp.Name()
 	defer os.Remove(config)
-	if _, err = fmt.Fprintf(tmp, "[muziread]\ntype = drive\nscope = drive.readonly\ntoken = %s\n", safe); err != nil {
+	if _, err = fmt.Fprintf(tmp, "[muziread]\ntype = drive\nscope = drive\ntoken = %s\n", safe); err != nil {
 		log.Fatal(err)
 	}
 	tmp.Close()
@@ -187,4 +202,106 @@ func main() {
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Println("Muzi cloud ready")
 	log.Print(srv.ListenAndServe())
+}
+
+var publishing sync.Mutex
+
+func upload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "https://appassets.androidplatform.net")
+	w.Header().Set("Access-Control-Allow-Headers", "X-Owner")
+	w.Header().Set("Access-Control-Allow-Methods", "POST,OPTIONS")
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(204)
+		return
+	}
+	normalize := func(s string) string { return strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), "-", "")) }
+	secret := normalize(os.Getenv("MUZI_OWNER_CODE"))
+	if len(secret) < 20 {
+		http.Error(w, "Set MUZI_OWNER_CODE on Render", 503)
+		return
+	}
+	if r.Method != "POST" || subtle.ConstantTimeCompare([]byte(secret), []byte(normalize(r.Header.Get("X-Owner")))) != 1 {
+		http.Error(w, "Owner required", 403)
+		return
+	}
+	if !publishing.TryLock() {
+		http.Error(w, "Upload in progress", 409)
+		return
+	}
+	defer publishing.Unlock()
+	r.Body = http.MaxBytesReader(w, r.Body, 240<<20)
+	if r.ParseMultipartForm(4<<20) != nil {
+		http.Error(w, "Invalid album or over 240 MB", 400)
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	name := strings.TrimSpace(r.FormValue("movie"))
+	valid := func(s string) bool {
+		return len(s) > 0 && len(s) < 200 && !strings.HasPrefix(s, ".") && !regexp.MustCompile("[/\\\\:\\x00-\\x1f]").MatchString(s)
+	}
+	songs := r.MultipartForm.File["songs"]
+	cover := r.MultipartForm.File["cover"]
+	if !valid(name) || len(songs) < 1 || len(songs) > 60 || len(cover) != 1 || cover[0].Size > 5<<20 {
+		http.Error(w, "Check movie, cover and songs", 400)
+		return
+	}
+	dir, e := os.MkdirTemp("", "album")
+	if e != nil {
+		w.WriteHeader(500)
+		return
+	}
+	defer os.RemoveAll(dir)
+	for i, f := range append(cover, songs...) {
+		n := f.Filename
+		if i == 0 {
+			n = "cover.jpg"
+		} else if !valid(n) || !regexp.MustCompile("(?i)[.](mp3|m4a|flac|wav|ogg|aac|opus)$").MatchString(n) {
+			http.Error(w, "Invalid audio filename", 400)
+			return
+		}
+		in, err := f.Open()
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		buf := make([]byte, 512)
+		k, _ := in.Read(buf)
+		in.Seek(0, 0)
+		typ := http.DetectContentType(buf[:k])
+		if k == 0 || i == 0 && typ != "image/jpeg" || i > 0 && (strings.HasPrefix(typ, "text/") || strings.HasPrefix(typ, "image/")) {
+			in.Close()
+			http.Error(w, "Invalid media", 400)
+			return
+		}
+		out, err := os.OpenFile(filepath.Join(dir, n), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			in.Close()
+			http.Error(w, "Duplicate filename", 400)
+			return
+		}
+		_, err = io.Copy(out, in)
+		out.Close()
+		in.Close()
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+	}
+	run := func(a ...string) error {
+		return exec.CommandContext(r.Context(), "rclone", append(args(), a...)...).Run()
+	}
+	dst := "muziread:" + name
+	if run("lsf", dst) == nil {
+		http.Error(w, "Movie folder already exists", 409)
+		return
+	}
+	if run("copy", dir, dst, "--immutable") != nil {
+		http.Error(w, "Check Drive write permission and space. Some files may have uploaded.", 502)
+		return
+	}
+	if scan() != nil {
+		http.Error(w, "Uploaded. Refresh library later.", 502)
+		return
+	}
+	w.WriteHeader(201)
 }
