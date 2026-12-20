@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestAlbum(t *testing.T) {
@@ -18,6 +21,26 @@ func TestAlbum(t *testing.T) {
 	os.WriteFile(config, []byte("[muziread]\ntype = alias\nremote = "+d+"\n"), 0600)
 	root = "exampletest"
 	key = "mock"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopback = ln.Addr().String()
+	ln.Close()
+	cmd := reader(ctx, t.TempDir())
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); cmd.Wait() }()
+	for i := 0; i < 60; i++ {
+		if c, e := net.Dial("tcp", loopback); e == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err := scan(); err != nil {
 		t.Fatal(err)
 	}
@@ -43,5 +66,16 @@ func TestAlbum(t *testing.T) {
 	w := get("/stream/"+list[0].ID, key)
 	if w.Code != 206 || w.Body.String() != "bcd" {
 		t.Fatal(w)
+	}
+	for _, id := range []string{list[0].ID, list[0].Cover} {
+		start := time.Now()
+		req := httptest.NewRequest("GET", "/stream/"+id, nil)
+		req.Header.Set("X-Muzi", key)
+		res := httptest.NewRecorder()
+		serve(res, req)
+		if res.Code != 200 || res.Body.Len() == 0 {
+			t.Fatal(res.Code)
+		}
+		t.Log("Full read", res.Body.Len(), time.Since(start))
 	}
 }
