@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -39,7 +40,9 @@ func args() []string {
 	return []string{"--config", config, "--drive-root-folder-id", root, "--drive-skip-shortcuts"}
 }
 func scan() error {
-	c := exec.Command("rclone", append(args(), "lsjson", "muziread:", "-R", "--files-only", "--include-from", "audio.txt", "--ignore-case")...)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, "rclone", append(args(), "lsjson", "muziread:", "-R", "--files-only", "--include-from", "audio.txt", "--ignore-case")...)
 	c.Stderr = os.Stderr
 	data, e := c.Output()
 	if e != nil {
@@ -79,7 +82,14 @@ var slots = make(chan struct{}, 4)
 
 func serve(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/health" {
-		w.Write([]byte("Ready"))
+		mu.RLock()
+		ready := tracks != nil
+		mu.RUnlock()
+		if ready {
+			w.Write([]byte("Ready - Drive indexed"))
+		} else {
+			w.Write([]byte("Server running - waiting for Drive"))
+		}
 		return
 	}
 	if r.Header.Get("X-Muzi") != key || (r.Method != "GET" && r.Method != "HEAD") {
@@ -91,6 +101,19 @@ func serve(w http.ResponseWriter, r *http.Request) {
 		mu.RLock()
 		list := tracks
 		mu.RUnlock()
+		if list == nil {
+			select {
+			case <-firstIndex:
+				mu.RLock()
+				list = tracks
+				mu.RUnlock()
+			case <-r.Context().Done():
+				return
+			case <-time.After(30 * time.Second):
+				http.Error(w, "Drive unavailable", 503)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(list)
 		return
@@ -125,32 +148,52 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	count := end - start + 1
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Content-Type", f.MimeType)
-	w.Header().Set("Content-Length", fmt.Sprint(count))
 	if r.Method == "HEAD" {
+		w.Header().Set("Content-Length", fmt.Sprint(count))
 		w.WriteHeader(status)
 		return
 	}
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
-	default:
-		w.Header().Del("Content-Length")
-		w.WriteHeader(503)
+	case <-r.Context().Done():
+		return
+	case <-time.After(8 * time.Second):
+		http.Error(w, "Busy", 503)
 		return
 	}
-	cmd := exec.CommandContext(r.Context(), "rclone", append(args(), "cat", "muziread:"+f.Path, "--offset", fmt.Sprint(start), "--count", fmt.Sprint(count))...)
-	cmd.Stderr = os.Stderr
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		w.WriteHeader(502)
-		return
-	}
-	w.WriteHeader(status)
-	_, err = io.Copy(w, out)
+	target := url.URL{Scheme: "http", Host: loopback, Path: "/" + f.Path}
+	req, err := http.NewRequestWithContext(r.Context(), "GET", target.String(), nil)
 	if err != nil {
-		cmd.Process.Kill()
+		http.Error(w, "Invalid path", 500)
+		return
 	}
-	cmd.Wait()
+	if status == 206 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	}
+	res, err := audioClient.Do(req)
+	if err != nil {
+		http.Error(w, "Drive stream unavailable", 502)
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != status || res.ContentLength != count || status == 206 && res.Header.Get("Content-Range") != w.Header().Get("Content-Range") {
+		http.Error(w, "Drive file unavailable", 502)
+		return
+	}
+	w.Header().Set("Content-Length", fmt.Sprint(count))
+	w.WriteHeader(status)
+	io.Copy(w, res.Body)
+}
+
+var firstIndex = make(chan struct{})
+var loopback = "127.0.0.1:18739"
+var audioClient = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 35 * time.Second, DisableCompression: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func reader(ctx context.Context, cache string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "rclone", append(args(), "serve", "http", "muziread:", "--addr", loopback, "--read-only", "--cache-dir", cache, "--vfs-cache-mode", "full", "--vfs-cache-max-size", "256M", "--vfs-cache-max-age", "30m", "--buffer-size", "512K", "--dir-cache-time", "45s", "--poll-interval", "0", "--vfs-read-chunk-size", "1M")...)
+	cmd.Stderr = os.Stderr
+	return cmd
 }
 func main() {
 	root = strings.TrimSpace(os.Getenv("FOLDER_ID"))
@@ -180,16 +223,37 @@ func main() {
 	if port == "" {
 		port = "10000"
 	}
-	if err := scan(); err != nil {
-		log.Fatal(err)
-	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	cache, err := os.MkdirTemp("", "muzi-audio-")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(cache)
 	go func() {
-		for {
-			time.Sleep(2 * time.Minute)
+		for ctx.Err() == nil {
+			err := reader(ctx, cache).Run()
+			if ctx.Err() != nil {
+				return
+			}
+			log.Println("Drive reader restarting", err)
+			time.Sleep(5 * time.Second)
+		}
+	}()
+	go func() {
+		var once sync.Once
+		for ctx.Err() == nil {
+			delay := 2 * time.Minute
 			if err := scan(); err != nil {
-				log.Println(err)
+				log.Println("Drive index failed, check DRIVE_TOKEN and FOLDER_ID", err)
+				delay = 20 * time.Second
+			} else {
+				once.Do(func() { close(firstIndex) })
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
 			}
 		}
 	}()
