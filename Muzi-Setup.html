@@ -1,0 +1,132 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Muzi • Owner setup</title>
+<style>body{max-width:740px;margin:5vh auto;background:#101315;color:#eee;padding:20px;font:17px/1.6 system-ui}h1,a,b{color:#caff76}button,input,textarea{border:0;border-radius:10px;padding:14px;font:inherit;box-sizing:border-box}input,textarea{width:100%;background:#272b33;color:white;margin:10px 0}button{background:#caff76;cursor:pointer}textarea{font:13px monospace}</style>
+<h1>♫ Muzi • Owner setup</h1>
+Keep this file private. Only share the final invite. Anyone with it can play and copy eligible songs, including future uploads. Keep your Drive folder Restricted. Use only music you may distribute.
+<h3>1. Copy code</h3>
+<textarea id=code readonly rows=4>const FOLDER=&#x27;YOUR_FOLDER_ID&#x27;;
+const KEY=&#x27;YOUR_INVITE_KEY&#x27;;
+function check_(key){
+ if(key!==KEY)throw Error(&#x27;Invite required&#x27;);
+}
+function allowed_(f){
+ return !f.isTrashed() &amp;&amp; /^audio\//.test(f.getMimeType()) &amp;&amp; f.getSize()&gt;0 &amp;&amp; f.getSize()&lt;=16*1024*1024;
+}
+function library(key){
+ check_(key);
+ const files=DriveApp.getFolderById(FOLDER).getFiles(),songs=[];
+ let skipped=0;
+ while(files.hasNext()){
+  const f=files.next();
+  if(allowed_(f))songs.push({id:f.getId(),name:f.getName()});
+  else skipped++;
+ }
+ return {songs:songs.sort((a,b)=&gt;a.name.localeCompare(b.name)),skipped};
+}
+function audioData(key,id){
+ check_(key);
+ const f=DriveApp.getFileById(id),parents=f.getParents();
+ while(parents.hasNext()){
+  if(parents.next().getId()===FOLDER &amp;&amp; allowed_(f)){
+   return {type:f.getMimeType(),data:Utilities.base64Encode(f.getBlob().getBytes())};
+  }
+ }
+ throw Error(&#x27;Unavailable&#x27;);
+}
+function doGet(e){
+ if(e.parameter.k!==KEY)return HtmlService.createHtmlOutput(&#x27;Open the full Muzi invite link.&#x27;);
+ const url=ScriptApp.getService().getUrl()+&#x27;?k=&#x27;+KEY;
+ return HtmlService.createHtmlOutput(`&lt;!doctype html&gt;&lt;html&gt;&lt;head&gt;
+&lt;meta name=&quot;referrer&quot; content=&quot;no-referrer&quot;&gt;
+&lt;style&gt;
+*{box-sizing:border-box}body{margin:auto;max-width:920px;padding:20px;background:#101315;color:#f5f6f7;font:16px system-ui}
+header,article,nav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{margin-bottom:20px;font-size:28px;letter-spacing:-1px}
+button,input,a{font:inherit;color:inherit;background:#262b2f;border:0;padding:12px 16px;border-radius:24px;cursor:pointer;font-size:14px}
+button:hover{background:#363d42}input{width:50%}section{background:linear-gradient(120deg,#daffa3,#9ce54d);color:#141810;border-radius:24px;padding:26px;position:relative;overflow:hidden}
+section:before{content:&#x27;&#x27;;position:absolute;right:-55px;top:-10px;width:230px;height:230px;border-radius:100%;background:radial-gradient(circle,#111 2%,#ff784a 2% 19%,transparent 19%),repeating-radial-gradient(#111 0 2px,#262626 3px 4px)}
+section&gt;*{position:relative}small{font-weight:bold;letter-spacing:2px}h1{width:70%;font-size:clamp(24px,4vw,42px);margin:12px 0 20px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+audio{width:100%;display:block}nav{margin-top:20px}p,details{color:#bec5c9;font-size:14px}article{border-bottom:1px solid #31363b}article button{background:none;font-size:16px;text-align:left;overflow-wrap:anywhere}article button:first-child{flex:1}article button:last-child{font-size:24px}i,.on,a{color:#caff76}details{margin:20px 0;line-height:1.6}summary{cursor:pointer}a{display:inline-block;text-decoration:none}
+@media(max-width:550px){section:before{right:-165px}body{padding:12px}section{padding:16px}nav{flex-wrap:wrap}input{width:100%;order:3}h1{width:85%}}
+&lt;/style&gt;&lt;/head&gt;&lt;body&gt;
+&lt;header&gt;&lt;b&gt;&lt;i&gt;♫&lt;/i&gt; Muzi&lt;/b&gt;&lt;button id=&quot;refresh&quot;&gt;↻ Refresh&lt;/button&gt;&lt;/header&gt;
+&lt;section&gt;&lt;small&gt;MUZI • DRIVE&lt;/small&gt;&lt;h1 id=&quot;title&quot;&gt;Pick a song&lt;/h1&gt;&lt;audio id=&quot;player&quot; controls&gt;&lt;/audio&gt;&lt;/section&gt;
+&lt;nav&gt;&lt;button id=&quot;prev&quot;&gt;❮ Prev&lt;/button&gt;&lt;input type=&quot;search&quot; id=&quot;search&quot; placeholder=&quot;Search songs&quot;&gt;&lt;button id=&quot;likes&quot;&gt;♡ Liked&lt;/button&gt;&lt;button id=&quot;next&quot;&gt;Next ❯&lt;/button&gt;&lt;/nav&gt;
+&lt;p id=&quot;status&quot; role=&quot;status&quot;&gt;&lt;/p&gt;&lt;div id=&quot;list&quot;&gt;&lt;/div&gt;
+&lt;details&gt;&lt;summary&gt;Save Muzi on Android or Windows&lt;/summary&gt;
+&lt;p&gt;Android • Chrome → ⋮ → Add to Home screen → Create shortcut.&lt;/p&gt;
+&lt;p&gt;Windows • Bookmark this page or download a shortcut. Keep it private. Anyone with it can open Muzi.&lt;/p&gt;
+&lt;a id=&quot;save&quot; download=&quot;Muzi.url&quot;&gt;Download Windows shortcut&lt;/a&gt;
+&lt;p&gt;Requires internet. Each song loads before playing. Audio files up to 16 MiB are supported.&lt;/p&gt;&lt;/details&gt;
+&lt;script&gt;
+const key=&#x27;${KEY}&#x27;,link=&#x27;${url}&#x27;,el=id=&gt;document.getElementById(id),audio=el(&#x27;player&#x27;)
+el(&#x27;save&#x27;).href=URL.createObjectURL(new Blob([&#x27;[InternetShortcut]&#x27;,String.fromCharCode(13,10),&#x27;URL=&#x27;+link,String.fromCharCode(13,10)],{type:&#x27;application/octet-stream&#x27;}))
+let tracks=[],selected=&#x27;&#x27;,only=false,likes=new Set(),seq=0,src=&#x27;&#x27;
+try{likes=new Set(JSON.parse(localStorage.muziLikes||&#x27;[]&#x27;))}catch{}
+const say=t=&gt;el(&#x27;status&#x27;).textContent=t
+function visible(){return tracks.filter(s=&gt;(!only||likes.has(s.id))&amp;&amp;s.name.toLowerCase().includes(el(&#x27;search&#x27;).value.trim().toLowerCase()))}
+function draw(){
+ const list=el(&#x27;list&#x27;);list.replaceChildren()
+ el(&#x27;likes&#x27;).textContent=only?&#x27;♥ Liked&#x27;:&#x27;♡ Liked&#x27;
+ for(const s of visible()){
+  const row=document.createElement(&#x27;article&#x27;),b=document.createElement(&#x27;button&#x27;),h=document.createElement(&#x27;button&#x27;)
+  b.textContent=(selected===s.id?&#x27;♫  &#x27;:&#x27;▷  &#x27;)+s.name
+  if(selected===s.id)b.className=&#x27;on&#x27;
+  b.onclick=()=&gt;play(s)
+  h.textContent=likes.has(s.id)?&#x27;♥&#x27;:&#x27;♡&#x27;;h.className=&#x27;on&#x27;
+  h.onclick=()=&gt;{if(likes.has(s.id))likes.delete(s.id);else likes.add(s.id)
+   try{localStorage.muziLikes=JSON.stringify([...likes])}catch{}draw()}
+  row.append(b,h);list.append(row)
+ }
+ if(!list.childElementCount)list.textContent=&#x27;No matching songs&#x27;
+}
+function play(s){
+ if(!s)return
+ const n=++seq;selected=s.id;audio.pause();audio.removeAttribute(&#x27;src&#x27;);audio.load()
+ if(src)URL.revokeObjectURL(src)
+ el(&#x27;title&#x27;).textContent=s.name;draw();say(&#x27;Loading song…&#x27;)
+ google.script.run.withFailureHandler(()=&gt;{if(n===seq)say(&#x27;Song unavailable. Refresh or try later.&#x27;)}).withSuccessHandler(result=&gt;{
+  if(n!==seq)return
+  const raw=atob(result.data),bytes=new Uint8Array(raw.length)
+  for(let i=0;i&lt;raw.length;i++)bytes[i]=raw.charCodeAt(i)
+  src=URL.createObjectURL(new Blob([bytes],{type:result.type}))
+  audio.src=src;say(&#x27;Ready&#x27;)
+  audio.play().catch(()=&gt;{if(n===seq)say(&#x27;Press Play or try another format.&#x27;)})
+ }).audioData(key,s.id)
+}
+function step(d){const a=visible(),i=a.findIndex(s=&gt;s.id===selected);play(a[i&lt;0?0:(i+d+a.length)%a.length])}
+el(&#x27;prev&#x27;).onclick=()=&gt;step(-1);el(&#x27;next&#x27;).onclick=audio.onended=()=&gt;step(1)
+el(&#x27;likes&#x27;).onclick=()=&gt;{only=!only;draw()};el(&#x27;search&#x27;).oninput=draw
+function refresh(){
+ say(&#x27;Loading library…&#x27;)
+ google.script.run.withFailureHandler(()=&gt;say(&#x27;Cannot load library. Check folder access or try later.&#x27;)).withSuccessHandler(data=&gt;{
+  tracks=data.songs;draw();say(tracks.length+&#x27; songs • &#x27;+data.skipped+&#x27; skipped&#x27;)
+ }).library(key)
+}
+el(&#x27;refresh&#x27;).onclick=refresh;refresh()
+&lt;/script&gt;&lt;/body&gt;&lt;/html&gt;`).setTitle(&#x27;Muzi&#x27;).addMetaTag(&#x27;viewport&#x27;,&#x27;width=device-width, initial-scale=1&#x27;);
+}
+function myInvite_(){
+ const base=ScriptApp.getService().getUrl();
+ if(!base)throw Error(&#x27;Deploy the web app first&#x27;);
+ console.log(base+&#x27;?k=&#x27;+KEY);
+}
+</textarea><button onclick="copyField('code',this)">Copy code</button>
+<h3>2. <a href="https://script.google.com/home/projects/create" target=_blank rel=noreferrer>Open Google Apps Script ↗</a></h3>
+Use OWNER_EMAIL. Replace all of Code.gs with the copied code. Save. Choose <b>Deploy → New deployment → Select type ⚙ → Web app</b>. Set Execute as <b>Me</b> and Who has access <b>Anyone</b>. Deploy and review the requested Drive permissions before authorizing. Google may request read access across Drive. The code filters by your chosen folder. If anonymous access is disabled this setup cannot serve signed-out users.
+<h3>3. Create invite</h3>
+Paste the Web app URL ending in /exec. This page processes it locally.
+<input id=url placeholder="https://script.google.com/macros/s/…/exec">
+<textarea id=invite readonly rows=4 placeholder="Your invite appears here"></textarea>
+<button id=copy disabled onclick="copyField('invite',this)">Copy invite</button> <a id=test hidden target=_blank rel=noreferrer>Open Muzi ↗</a>
+<p>Test in a signed-out window before sharing. Share only the full invite including ?k=. To disable the link archive the deployment in Manage deployments.</p>
+<script>
+function copyField(id,b){const f=document.getElementById(id);f.select();b.textContent=document.execCommand('copy')?'Copied':'Press Ctrl+C'}
+document.getElementById('url').oninput=e=>{
+const u=e.target.value.trim(),ok=/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)
+const v=ok?u+'?k=YOUR_INVITE_KEY':''
+document.getElementById('invite').value=v
+document.getElementById('copy').disabled=!ok
+document.getElementById('test').hidden=!ok
+document.getElementById('test').href=v
+}
+</script>
