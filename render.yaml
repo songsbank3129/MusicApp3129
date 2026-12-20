@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: muzi-playlist-3129
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: MuziCloud
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: MUZI_KEY
+        sync: false
+      - key: FOLDER_ID
+        sync: false
+      - key: DRIVE_TOKEN
+        sync: false
