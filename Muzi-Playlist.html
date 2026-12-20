@@ -1,0 +1,88 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Muzi • Shared playlist</title>
+<style>
+body{background:#121416;color:#eee;max-width:750px;margin:auto;padding:20px;font:16px/1.5 system-ui}h1,a,summary{color:#cdff74}button,input{background:#303336;color:white;font:inherit;padding:12px;border:0;border-radius:16px;max-width:100%;box-sizing:border-box}button,summary{cursor:pointer}details,section{background:#202325;padding:18px;border-radius:20px;margin-bottom:16px}input{width:100%;margin:6px 0}button:hover,.selected,#save{color:#121416;background:#cdff74}article{display:flex;gap:8px;margin:8px 0}article button:first-child{flex:1;text-align:left;overflow-wrap:anywhere}iframe{width:100%;border:0;height:210px}p{color:#b8bdc1}h2{overflow-wrap:anywhere}
+</style>
+<h1>♫ Muzi</h1>
+<section><h2 id="title">Drive playlist</h2>
+<iframe hidden title="Google Drive audio preview" allow="autoplay" id="preview"></iframe>
+<p id="hint">Add a song using its Google Drive file link.</p>
+<a hidden id="open" target="_blank" rel="noopener noreferrer">Open in Drive ↗</a></section>
+<details id="edit" open><summary>Edit playlist</summary>
+<p>In Drive, share the music folder with listeners as Viewers. Keep general access Restricted. Copy the link for each audio file.</p>
+<form><input id="name" required maxlength="180" placeholder="Song name"><input id="url" type="url" required placeholder="Google Drive file link"><button>Add song</button></form>
+<p id="status" role="status"></p>
+<button id="save">Download playlist</button>
+<p>Send the downloaded HTML privately. Anyone with the file can see track names and links. Drive controls playback access. Changes stay in this tab until you download.</p></details>
+<input id="search" type="search" placeholder="Search playlist">
+<div id="list"></div>
+<script id="data" type="application/json">[]</script>
+<script>
+const $=id=>document.getElementById(id)
+const songs=JSON.parse($('data').textContent)
+let current
+function play(s){
+ current=s
+ $('title').textContent=s.name
+ const base='https://drive.google.com/file/d/'+s.id+'/'
+ const q=s.key?'?resourcekey='+encodeURIComponent(s.key):''
+ $('preview').src=base+'preview'+q
+ $('open').href=base+'view'+q
+ $('open').hidden=$('preview').hidden=false
+ $('hint').textContent='Press Play above. If blocked, open in Drive with the invited Google account.'
+ draw()
+}
+function draw(){
+ $('list').replaceChildren()
+ for(const s of songs){
+  if(!s.name.toLowerCase().includes($('search').value.toLowerCase()))continue
+  const row=document.createElement('article'),b=document.createElement('button'),del=document.createElement('button')
+  b.textContent='▷  '+s.name
+  if(s===current)b.className='selected'
+  b.onclick=()=>play(s)
+  del.textContent='Remove'
+  del.hidden=!$('edit').open
+  del.onclick=()=>{
+   songs.splice(songs.indexOf(s),1)
+   if(current===s){
+    current=null
+    $('preview').removeAttribute('src')
+    $('preview').hidden=$('open').hidden=true
+    $('title').textContent='Drive playlist'
+    $('hint').textContent='Choose a track.'
+   }
+   draw()
+  }
+  row.append(b,del);$('list').append(row)
+ }
+ $('save').disabled=!songs.length
+}
+$('edit').ontoggle=draw
+$('search').oninput=draw
+document.querySelector('form').onsubmit=e=>{
+ e.preventDefault()
+ const u=new URL($('url').value)
+ const id=u.pathname.match(/^\/file\/d\/([\w-]+)(?:\/|$)/)?.[1]||(u.pathname==='/open'?u.searchParams.get('id'):null)
+ if(u.hostname!=='drive.google.com'||u.protocol!=='https:'||!id||!/^[-\w]{10,}$/.test(id)){
+  $('status').textContent='Choose a song file link, not a folder.';return
+ }
+ if(songs.some(s=>s.id===id)){$('status').textContent='Already added.';return}
+ songs.push({name:$('name').value,id,key:u.searchParams.get('resourcekey')||''})
+ e.target.reset();$('status').textContent='Added. Download to keep your changes.';$('search').value='';draw()
+}
+$('save').onclick=()=>{
+ const copy=document.documentElement.cloneNode(true)
+ const get=id=>copy.querySelector('#'+id)
+ get('data').textContent=JSON.stringify(songs).replaceAll('<','\\u003c')
+ get('edit').open=false
+ get('list').replaceChildren()
+ get('preview').removeAttribute('src');get('preview').hidden=true
+ get('open').removeAttribute('href');get('open').hidden=true
+ get('title').textContent='Drive playlist'
+ get('status').textContent=''
+ get('hint').textContent='Select a song below.'
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['<!doctype html>'+copy.outerHTML],{type:'text/html'}))
+ a.download='Muzi-Songs.html';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+draw()
+</script></html>
