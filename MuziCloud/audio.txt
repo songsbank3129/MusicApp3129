@@ -1,1 +1,2 @@
 *.{mp3,m4a,wav,flac,aac,ogg,oga,opus,webm,wma,aiff,alac,amr,mka}
+cover.jpg
