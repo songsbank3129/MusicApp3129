@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Muzi • Drive</title>
+<style>
+*{box-sizing:border-box}body{background:#101315;color:#fafafa;font:16px system-ui;max-width:880px;margin:auto;padding:20px}header,nav{display:flex;align-items:center;justify-content:space-between;gap:10px}header{font-size:30px;color:#caff78;margin-bottom:22px}button,input{font:inherit;padding:13px 18px;background:#252a2f;color:white;border:0;border-radius:24px;cursor:pointer;max-width:100%}section{background:linear-gradient(125deg,#deffa1,#96dc42);color:#171919;padding:24px;border-radius:25px}h1{font-size:clamp(22px,4vw,40px);overflow-wrap:anywhere}small{letter-spacing:2px;font-weight:bold}audio{width:100%;margin-bottom:12px}input{width:100%;margin:20px 0 0}p{color:#bac0c6}article{display:flex;border-bottom:1px solid #303639}article button{background:none;text-align:left;overflow-wrap:anywhere}article button:first-child{flex:1}button:hover,.on{color:#caff78}article button:last-child{font-size:22px}
+</style>
+<header><b>♫ Muzi</b><button id="refresh">↻ Sync</button></header>
+<section><small>GOOGLE DRIVE</small><h1 id="title">Choose a song</h1><audio controls id="audio"></audio><nav><button id="prev">❮ Prev</button><button id="likes">♡ Liked</button><button id="next">Next ❯</button></nav></section>
+<input id="search" type="search" placeholder="Search songs"><p id="status" role="status"></p><div id="list"></div>
+<div id="entries" hidden>{{range .Entries}}<a href="{{.URL}}" data-dir="{{.IsDir}}">{{.Leaf}}</a>{{end}}</div>
+<script>
+const $=id=>document.getElementById(id),a=$('audio')
+let tracks=[],current='',busy=false,only=false,likes=new Set()
+try{likes=new Set(JSON.parse(localStorage.muziFav||'[]'))}catch{}
+function queue(){return tracks.filter(t=>(!only||likes.has(t.url))&&t.name.toLowerCase().includes($('search').value.toLowerCase()))}
+function draw(){
+ $('list').replaceChildren()
+ $('likes').textContent=only?'♥ Liked':'♡ Liked'
+ for(const t of queue()){
+  const row=document.createElement('article'),b=document.createElement('button'),h=document.createElement('button')
+  b.textContent=(current===t.url?'♫  ':'▷  ')+t.name
+  if(current===t.url)b.className='on'
+  b.onclick=()=>play(t)
+  h.textContent=likes.has(t.url)?'♥':'♡'
+  h.onclick=()=>{if(likes.has(t.url))likes.delete(t.url);else likes.add(t.url);try{localStorage.muziFav=JSON.stringify([...likes])}catch{}draw()}
+  row.append(b,h);$('list').append(row)
+ }
+}
+function play(t){
+ if(!t)return
+ current=t.url;a.src=t.url;$('title').textContent=t.name;draw()
+ a.play().catch(e=>{if(e.name!=='AbortError')$('title').textContent='Press Play or try another file'})
+}
+function step(d){const q=queue(),i=q.findIndex(t=>t.url===current);play(q[i<0?0:(i+d+q.length)%q.length])}
+$('next').onclick=a.onended=()=>step(1)
+$('prev').onclick=()=>step(-1)
+$('search').oninput=draw
+$('likes').onclick=()=>{only=!only;draw()}
+async function sync(){
+ if(busy)return
+ busy=true
+ $('status').textContent='Finding songs…'
+ const dirs=new Set([location.origin+'/']),found=new Map()
+ try{
+  for(const dir of dirs){
+   const res=await fetch(dir,{cache:'no-store'})
+   if(!res.ok)throw Error()
+   const page=new DOMParser().parseFromString(await res.text(),'text/html')
+   if(!page.getElementById('entries'))throw Error()
+   for(const el of page.querySelectorAll('#entries a')){
+    const u=new URL(el.getAttribute('href'),dir)
+    if(u.origin!==location.origin)continue
+    const name=decodeURIComponent(u.pathname.slice(1))
+    if(el.dataset.dir==='true'){if(!u.pathname.endsWith('/'))u.pathname+='/';dirs.add(u.href)}
+    else if(/\.(mp3|m4a|wav|flac|aac|ogg|oga|opus|webm|wma|aiff|alac|amr|mka)$/i.test(name))found.set(u.href,{name,url:u.href})
+   }
+  }
+  tracks=[...found.values()].sort((x,y)=>x.name.localeCompare(y.name))
+  $('status').textContent=tracks.length+' songs • Auto sync every 2 minutes'
+  draw()
+ }catch{$('status').textContent='Sync failed. Check Drive access and press Sync.'}
+ finally{busy=false}
+}
+$('refresh').onclick=sync;sync();setInterval(()=>{if(!document.hidden)sync()},120000)
+</script></html>
