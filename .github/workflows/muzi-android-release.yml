@@ -1,0 +1,50 @@
+name: Publish signed Muzi APK
+on:
+  push:
+    branches: [muzi-android-releases]
+    paths: ['android-release/**', '.github/workflows/muzi-android-release.yml']
+permissions:
+  contents: write
+concurrency:
+  group: muzi-android-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'songsbank3129/MusicApp3129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: android-release
+      - name: Check APK identity, signing certificate and digest
+        working-directory: android-release
+        run: |
+          set -euo pipefail
+          version="$(cat version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          apk="Muzi-v$version.apk"
+          test "$(sha256sum "$apk")" = "$(cat SHA256SUMS)"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/cert"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: d91bd91d03537dde69e90f77934a76b94836b244248e814cda99cd86e61c361c' "$RUNNER_TEMP/cert"
+          "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/package"
+          grep -F "name='com.songsbank.muzistudio'" "$RUNNER_TEMP/package" | grep -F "versionName='$version'"
+      - name: Verify uploaded APK before publishing
+        working-directory: android-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v$(cat version)"
+          apk="Muzi-$tag.apk"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release with this tag already exists, stopping."
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "Muzi $tag for Android" --notes-file notes.md "$apk"
+          gh release download "$tag" --pattern "$apk" --dir "$RUNNER_TEMP/verified"
+          cmp "$apk" "$RUNNER_TEMP/verified/$apk"
+          gh release edit "$tag" --draft=false --latest
