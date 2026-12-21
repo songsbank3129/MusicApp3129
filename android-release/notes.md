@@ -1,19 +1,13 @@
-## Muzi 2.2 · Live update alerts
+## Muzi 2.3 for Android
 
-[Download Muzi-v2.2.apk](https://github.com/songsbank3129/MusicApp3129/releases/download/v2.2/Muzi-v2.2.apk) · Android 8.0+
+[Download Muzi-v2.3.apk](https://github.com/songsbank3129/MusicApp3129/releases/download/v2.3/Muzi-v2.3.apk) · Android 8.0+
 
-பழைய Muzi app-ஐ நீக்காமல் APK திறந்து **Update** அழுத்துங்கள். Muzi திறந்ததும் notifications அனுமதி கொடுத்து **Enable live alerts** அழுத்துங்கள். பிறகு வெளியிடப்படும் பதிப்புகளுக்கு Muzi பின்னணியில் இணைந்திருக்கும் வரை அறிவிப்பு கிடைக்கும்.
+பழைய Muzi app-ஐ நீக்காமல் APK-ஐத் திறந்து **Update** அழுத்துங்கள்.
 
-### Check for updates
+- இடது ஓரத்திலிருந்து வலமாக இழுத்தால் menu திறக்கும். இடமாக இழுத்தாலோ வெளியே தட்டினாலோ மூடும். ☰ பட்டனையும் பயன்படுத்தலாம்.
+- Trending, Recently uploaded படங்கள் மாறும்போது அடுத்த poster முன்கூட்டியே தயாராகும். படத்தின் நடுவில் இருந்து இரு பக்கமும் இழுத்து மாற்றலாம்.
+- படம் நகரும்போது அதைத் தொட்டு திசையை மாற்றலாம். Album பெயரைத் தட்டினால் பாடல் பட்டியல் திறக்கும்.
 
-- Muzi checks GitHub when you open or return to the app. If an update is available, choose **Download update** or **Later**.
-- Open **Menu → Check for updates** to check manually, retry a failed check, or manage live alerts.
-- For future releases, allow notifications and tap **Enable live alerts** once per phone. The live connection uses some data and battery and shows a silent status notification with a stop action.
+You can also use **Menu → Check for updates** in Muzi 2.2. Install over your existing copy to keep your app data.
 
-### How alerts work
-
-GitHub publishes a public version signal on ntfy.sh. The app checks the official GitHub release and APK before showing an update. Muzi sends no account details, listening history or songs to ntfy.sh. As with any network connection the service can see your IP address.
-
-If the phone is offline, notifications are disabled, Android restricts background activity, or Muzi is force-stopped, alerts can be delayed. Muzi checks again on reconnection or reopening. Earlier versions need this update before they can receive live release alerts.
-
-SHA-256 `4230eec8df50291357034cea3f64135f9afc36be9752d466b131890496d54676`
+SHA-256 `d365dc9b5108a080d2d115191e9a936303512056cc4bb95e3ecda92b09b3ac8a`
