@@ -1,13 +1,12 @@
-## Muzi 2.3 for Android
+## Muzi 2.4 for Android
 
-[Download Muzi-v2.3.apk](https://github.com/songsbank3129/MusicApp3129/releases/download/v2.3/Muzi-v2.3.apk) · Android 8.0+
+[Download Muzi-v2.4.apk](https://github.com/songsbank3129/MusicApp3129/releases/download/v2.4/Muzi-v2.4.apk) · Android 8.0+
 
-பழைய Muzi app-ஐ நீக்காமல் APK-ஐத் திறந்து **Update** அழுத்துங்கள்.
+- Player-ல் poster-ஐக் கீழே இழுத்தால் Home திறக்கும். பாடல் தொடர்ந்து ஒலிக்கும்.
+- Lyrics-ல் மேலே உள்ள சிறிய கோட்டையோ பாடல் பெயரையோ கீழே இழுத்தால் Player-க்குத் திரும்பலாம்.
+- பாடல் பட்டியலிலும் Lyrics-லும் வழக்கம்போல scroll செய்யலாம். லேசாக இழுத்து விட்டால் அதே பக்கத்தில் இருக்கலாம்.
+- Arrow பட்டனும் Android Back வசதியும் தொடர்ந்து வேலை செய்யும்.
 
-- இடது ஓரத்திலிருந்து வலமாக இழுத்தால் menu திறக்கும். இடமாக இழுத்தாலோ வெளியே தட்டினாலோ மூடும். ☰ பட்டனையும் பயன்படுத்தலாம்.
-- Trending, Recently uploaded படங்கள் மாறும்போது அடுத்த poster முன்கூட்டியே தயாராகும். படத்தின் நடுவில் இருந்து இரு பக்கமும் இழுத்து மாற்றலாம்.
-- படம் நகரும்போது அதைத் தொட்டு திசையை மாற்றலாம். Album பெயரைத் தட்டினால் பாடல் பட்டியல் திறக்கும்.
+Open the APK and tap **Update** over your existing Muzi installation to keep your app data. You can also use **Menu → Check for updates**.
 
-You can also use **Menu → Check for updates** in Muzi 2.2. Install over your existing copy to keep your app data.
-
-SHA-256 `d365dc9b5108a080d2d115191e9a936303512056cc4bb95e3ecda92b09b3ac8a`
+SHA-256 `86fbc2fcb23818348a329bd7b6e72bb8dcec49eda58d2fbbd2ddda2b29e9f3de`
