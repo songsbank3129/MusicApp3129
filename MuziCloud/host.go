@@ -202,18 +202,17 @@ func main() {
 	if !regexp.MustCompile("^[A-Za-z0-9_-]{10,}$").MatchString(root) || !regexp.MustCompile("^[a-f0-9]{48}$").MatchString(key) {
 		log.Fatal("Invalid FOLDER_ID or MUZI_KEY")
 	}
-	var credentials map[string]interface{}
-	if json.Unmarshal([]byte(token), &credentials) != nil || credentials["refresh_token"] == nil {
-		log.Fatal("Invalid DRIVE_TOKEN")
+	auth, err := driveAuth("/etc/secrets/muzi-drive.json", token)
+	if err != nil {
+		log.Fatal(err)
 	}
-	safe, _ := json.Marshal(credentials)
 	tmp, err := os.CreateTemp("", "muzi-*.conf")
 	if err != nil {
 		log.Fatal(err)
 	}
 	config = tmp.Name()
 	defer os.Remove(config)
-	if _, err = fmt.Fprintf(tmp, "[muziread]\ntype = drive\nscope = drive.readonly\ntoken = %s\n", safe); err != nil {
+	if _, err = fmt.Fprintf(tmp, "[muziread]\ntype = drive\nscope = drive.readonly\n%s\n", auth); err != nil {
 		log.Fatal(err)
 	}
 	tmp.Close()
@@ -245,7 +244,7 @@ func main() {
 		for ctx.Err() == nil {
 			delay := 2 * time.Minute
 			if err := scan(); err != nil {
-				log.Println("Drive index failed, check DRIVE_TOKEN and FOLDER_ID", err)
+				log.Println("Drive index failed, check Drive credentials, folder sharing and FOLDER_ID", err)
 				delay = 20 * time.Second
 			} else {
 				once.Do(func() { close(firstIndex) })
@@ -261,4 +260,34 @@ func main() {
 	go func() { <-ctx.Done(); srv.Close() }()
 	log.Println("Muzi cloud ready")
 	log.Print(srv.ListenAndServe())
+}
+
+// Prefer a dedicated Viewer account. Never fall back to user credentials
+// if an explicitly configured service account file fails to load.
+func driveAuth(file, token string) (string, error) {
+	b, err := os.ReadFile(file)
+	if err == nil {
+		var sa struct {
+			Type       string `json:"type"`
+			Email      string `json:"client_email"`
+			PrivateKey string `json:"private_key"`
+			TokenURI   string `json:"token_uri"`
+		}
+		if json.Unmarshal(b, &sa) != nil || sa.Type != "service_account" || !strings.HasSuffix(sa.Email, ".iam.gserviceaccount.com") || !strings.HasPrefix(sa.PrivateKey, "-----BEGIN PRIVATE KEY-----") || sa.TokenURI != "https://oauth2.googleapis.com/token" {
+			return "", fmt.Errorf("Invalid muzi-drive.json. Use the original Google service account JSON file")
+		}
+		return "service_account_file = " + file, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", fmt.Errorf("Cannot read muzi-drive.json")
+	}
+	var creds map[string]any
+	if json.Unmarshal([]byte(token), &creds) != nil {
+		return "", fmt.Errorf("Provide muzi-drive.json or DRIVE_TOKEN")
+	}
+	if refresh, ok := creds["refresh_token"].(string); !ok || refresh == "" {
+		return "", fmt.Errorf("Invalid DRIVE_TOKEN")
+	}
+	safe, _ := json.Marshal(creds)
+	return "token = " + string(safe), nil
 }
