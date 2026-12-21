@@ -27,9 +27,13 @@ jobs:
           apk="Muzi-v$version.apk"
           test "$(sha256sum "$apk")" = "$(cat SHA256SUMS)"
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/cert"
-          grep -Fxq 'Signer #1 certificate SHA-256 digest: d91bd91d03537dde69e90f77934a76b94836b244248e814cda99cd86e61c361c' "$RUNNER_TEMP/cert"
-          "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/package"
+          echo "Checking $apk with $build_tools"
+          "$build_tools/apksigner" verify --print-certs-pem "$apk" > "$RUNNER_TEMP/signer.pem"
+          cert="$(openssl x509 -in "$RUNNER_TEMP/signer.pem" -outform DER | sha256sum | cut -d' ' -f1)"
+          echo "Signing certificate SHA-256 $cert"
+          test "$cert" = 'd91bd91d03537dde69e90f77934a76b94836b244248e814cda99cd86e61c361c'
+          "$build_tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/package"
+          head -1 "$RUNNER_TEMP/package"
           grep -F "name='com.songsbank.muzistudio'" "$RUNNER_TEMP/package" | grep -F "versionName='$version'"
       - name: Verify uploaded APK before publishing
         working-directory: android-release
