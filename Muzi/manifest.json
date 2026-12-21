@@ -1,0 +1,13 @@
+{
+  "name": "Muzi Music Player",
+  "short_name": "Muzi",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101113",
+  "theme_color": "#101113",
+  "icons": [
+    {"src": "icon.svg", "sizes": "192x192 512x512 any", "type": "image/svg+xml"}
+  ]
+}

@@ -1,0 +1,148 @@
+name: Build native Muzi APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['MuziAndroid/**']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional version, e.g. 0.2.0 (defaults to the tag or 0.1.RUN_NUMBER)'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: native-muzi-releases
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check signing configuration
+        env:
+          HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
+          HAS_PASSWORD: ${{ secrets.SIGN_PASS != '' }}
+        run: |
+          missing=0
+          if [[ "$HAS_KEYSTORE" != true ]]; then
+            echo "::error::KEYSTORE_BASE64 is unavailable to this workflow"
+            missing=1
+          fi
+          if [[ "$HAS_PASSWORD" != true ]]; then
+            echo "::error::SIGN_PASS is unavailable to this workflow"
+            missing=1
+          fi
+          exit "$missing"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android 35 and demo audio tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-numpy zip
+
+      - name: Choose release version
+        env:
+          REQUESTED: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+            version="${tag#v}"
+          else
+            version="${REQUESTED:-0.1.$GITHUB_RUN_NUMBER}"
+            version="${version#v}"
+            tag="v$version"
+          fi
+          [[ "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$ ]] && git check-ref-format "refs/tags/$tag" || {
+            echo 'Invalid release version' >&2
+            exit 1
+          }
+          # Version 1 is the original manifest build. Re-runs retain their code.
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Generate the two demo clips
+        working-directory: MuziAndroid
+        run: |
+          mkdir -p assets
+          /usr/bin/python3 synth.py
+          test -s assets/0.mp3 && test -s assets/1.mp3
+
+      - name: Decode signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_BASE64:?Configure KEYSTORE_BASE64 in Actions secrets}"
+          python3 - <<'PYTHON'
+          import base64, os, pathlib
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "muzi-signing.jks"
+          path.write_bytes(base64.b64decode("".join(os.environ["KEYSTORE_BASE64"].split()), validate=True))
+          PYTHON
+          test -s "$RUNNER_TEMP/muzi-signing.jks"
+
+      - name: Build and verify signed APK
+        working-directory: MuziAndroid
+        env:
+          SIGN_PASS: ${{ secrets.SIGN_PASS }}
+          SERVER: ${{ vars.SERVER || secrets.SERVER }}
+        run: |
+          set -euo pipefail
+          : "${SIGN_PASS:?Configure SIGN_PASS in Actions secrets}"
+          export KEYSTORE="$RUNNER_TEMP/muzi-signing.jks"
+          bash build.sh
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Muzi.apk > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.songsbank.muzi' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/badging"
+          git diff --exit-code -- AndroidManifest.xml Main.java
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/muzi-signing.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Muzi-${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}
+          path: MuziAndroid/Muzi.apk
+          if-no-files-found: error
+
+      - name: Publish the native APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/native-notes.md"
+          printf 'Muzi for Android 8 or newer\n\nAndroid package: com.songsbank.muzi\nAndroid versionCode: %s\n' "$VERSION_CODE" > "$notes"
+          # A re-run of an older job must never roll back the latest native release.
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].body // ""' |
+            sed -nE 's/^Android versionCode: ([0-9]+)\r?$/\1/p' | sort -rn | sed -n '1p')
+          if (( ${latest:-0} > VERSION_CODE )); then
+            echo "A newer build already exists. Keeping this run as an artifact only."
+            exit 0
+          fi
+          if gh release view "$RELEASE_TAG" --json body --jq .body > "$RUNNER_TEMP/previous"; then
+            grep -Fxq 'Android package: com.songsbank.muzi' "$RUNNER_TEMP/previous" || {
+              echo "Tag belongs to another release. Choose a distinct version." >&2
+              exit 1
+            }
+          else
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+              --title "Muzi Android $VERSION_NAME" --notes-file "$notes"
+          fi
+          gh release upload "$RELEASE_TAG" MuziAndroid/Muzi.apk --clobber
+          gh release edit "$RELEASE_TAG" --notes-file "$notes" --draft=false --prerelease=false --latest

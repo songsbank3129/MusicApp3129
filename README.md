@@ -10,7 +10,7 @@ Use one script from apps-script as Code.gs. Keep your Apps Script editor private
 
 Deploy as Web app, execute as Me. Choose Anyone with Google account to require Google login. Run myInvite_ after deployment to obtain the complete player URL. Check playback in a separate browser profile before sharing. Never publish logs, tokens or properties.
 
-Muzi-Setup.html is an alternative local setup helper for the DriveApp version. Replace placeholders locally before use.
+Muzi-Setup.html is an alternative local setup helper for the DriveApp version. Enter the folder ID and generate a key locally. Deploy the generated code, then paste the /exec URL into the same page to build the invite.
 
 ## Other versions
 - Muzi is a personal Google sign-in web player.

@@ -1,5 +1,5 @@
 # Muzi for Android 8+
-Install Muzi.apk to try two built-in instrumental clips. Use the gear to set the HTTPS server origin. Clear it to return to demo mode. Tap the library count to refresh. Tap the heart during playback to save a favorite locally. Playback is activity-based and can stop when Android closes the app.
+Install Muzi.apk to try two built-in instrumental clips. Use the gear to set the HTTPS server origin. Clear it to return to demo mode. Tap the library count to refresh. Tap the heart during playback to save a favorite locally. Playback runs in a foreground service. Use the notification or lock screen to pause, resume or skip songs. Stop playback from the expanded notification.
 
 ## Owner setup
 Use a dedicated My Drive folder in OWNER_EMAIL. Put only audio you may publicly distribute directly inside it. No nested folders or shortcuts. Keep Drive sharing restricted. Every listener can copy the audio once you publish the API. Drive quotas can interrupt playback. For scale use licensed media storage and a CDN with rate limits. Cloud hosting and bandwidth may cost money.
@@ -25,7 +25,7 @@ Share only the music folder as Viewer with the printed reader email. Leave downl
 gcloud run deploy muzi --source server --region asia-south1 --service-account "$API" --set-env-vars "FOLDER_ID=$FOLDER,DRIVE_READER=$READER" --allow-unauthenticated --max-instances 2 --timeout 900
 ```
 
-Check /songs on the returned URL. Enter just the HTTPS origin in the gear menu. Verify playback and seeking on a device. Remove folder access to stop new streams.
+Check /songs on the returned URL. Enter the HTTPS base URL in the gear menu. Optional ports and path prefixes are supported. Verify playback and seeking on a device. Remove folder access to stop new streams.
 
 ## Build for listeners
 Use Linux with Android SDK platform 35, build-tools 35.0.0, JDK 17, zip and ANDROID_HOME. Set SERVER to the Cloud Run origin without trailing slash so listeners need no setup. For distribution create and securely back up a dedicated signing keystore with a single key and matching key and store passwords. Never commit it. The demo uses an ephemeral test key and must be uninstalled before installing a differently signed build.
@@ -40,3 +40,28 @@ unset SIGN_PASS
 ```
 
 Output is Muzi.apk. Omitting KEYSTORE generates a temporary test key. For mocked server checks install server/requirements.txt into a virtual environment and run python server/test_server.py.
+
+## Automated native releases
+
+In the repository, open **Settings → Secrets and variables → Actions**. Configure the following before enabling the workflow on trusted branches and tags.
+
+| Name | Where | Value |
+| --- | --- | --- |
+| `KEYSTORE_BASE64` | Required secret | Single-line base64 of the original signing keystore for `com.songsbank.muzi`. Use a single private key. Keep an offline backup. |
+| `SIGN_PASS` | Required secret | Password shared by the keystore and its key. |
+| `SERVER` | Optional variable or secret | HTTPS server base URL, including an optional port or path. Variables take precedence. Omit for demo playback. This value is embedded in the APK and must contain no credentials. |
+
+The workflow needs permission for its GitHub token to write repository contents. Limit access to branches, tags and manual runs that can use signing secrets. Use unique release tags across both Android projects. Public GitHub releases must be readable without a token for in-app downloads.
+
+- A push to `main` affecting `MuziAndroid/**`, a tag matching `v*`, or **Actions → Build native Muzi APK → Run workflow** starts a signed build. A tag supplies the version without its initial `v`. Manual runs on branches may set `version_name`. The default is `0.1.<run_number>`. The version code is the workflow run number plus one. The original manifest code is 1. Keep this counter above all previously distributed native codes if the workflow is replaced.
+- CI generates demo tracks with NumPy and ffmpeg, signs using a temporary key file, verifies the package and versions, uploads the APK artifact and attaches `Muzi.apk` to the latest GitHub release. CI removes the temporary key even after failure. A rerun uses the same code. Start a new run for an upgrade. Existing tags can be updated only for a native release and only if release settings allow overwrites. Use fresh tags for immutable releases.
+- The Studio publisher uses package `com.songsbank.muzistudio`. It cannot upgrade this native app or vice versa. GitHub has one latest release per repository. When Studio is latest, the native checker skips that release. The next native release becomes discoverable when published as latest.
+- For a local check use `VERSION_CODE=2 VERSION_NAME=0.1.1 bash build.sh --check` from this directory with JDK 17 and SDK 35. This compiles to DEX and validates Android resources without creating a signing key or APK. For local packaging, first run `mkdir -p assets` and `python synth.py` in a clean build copy with NumPy and ffmpeg. Export the same version variables before `bash build.sh`. The script edits a temporary copy of the manifest.
+
+## Installing updates inside Muzi
+
+The first installation of a build containing the updater is manual. Open Muzi or choose **⚙ → Check for updates**. Muzi checks GitHub's latest release, compares the native version code in its notes, and falls back to numeric version names for compatible unmarked releases. Preserve the workflow's package and version lines.
+
+Tap **Update**. If prompted, allow installs from Muzi in Android settings and return. Muzi follows HTTPS GitHub redirects and streams into an Android installation session with progress. It verifies the size and any supplied SHA-256 digest. Android checks package identity and signing compatibility and asks you to confirm. Cancelling before commit abandons the session. No browser or file manager is needed. If the signing key differs, obtain a build signed with the original key to keep the existing app data.
+
+Before distributing, test a lower and higher native build signed with the same key on Android 8 and Android 15. Check denied permission, cancellation, interrupted downloads, unchanged versions and a conflicting signature. Store distribution may restrict the install-packages permission.

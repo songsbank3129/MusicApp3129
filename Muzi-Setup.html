@@ -1,11 +1,15 @@
 <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Muzi • Owner setup</title>
-<style>body{max-width:740px;margin:5vh auto;background:#101315;color:#eee;padding:20px;font:17px/1.6 system-ui}h1,a,b{color:#caff76}button,input,textarea{border:0;border-radius:10px;padding:14px;font:inherit;box-sizing:border-box}input,textarea{width:100%;background:#272b33;color:white;margin:10px 0}button{background:#caff76;cursor:pointer}textarea{font:13px monospace}</style>
+<style>body{max-width:740px;margin:5vh auto;background:#101315;color:#eee;padding:20px;font:17px/1.6 system-ui}h1,a,b{color:#caff76}button,input,textarea{border:0;border-radius:10px;padding:14px;font:inherit;box-sizing:border-box}input,textarea{width:100%;background:#272b33;color:white;margin:10px 0}button{background:#caff76;cursor:pointer}textarea{font:13px monospace}button:disabled{opacity:.55;cursor:default}label{display:block;font-weight:600;margin-top:12px}p[role=status]{color:#caff76;font-size:15px}</style>
 <h1>♫ Muzi • Owner setup</h1>
 Keep this file private. Only share the final invite. Anyone with it can play and copy eligible songs, including future uploads. Keep your Drive folder Restricted. Use only music you may distribute.
-<h3>1. Copy code</h3>
-<textarea id=code readonly rows=4>const FOLDER=&#x27;YOUR_FOLDER_ID&#x27;;
-const KEY=&#x27;YOUR_INVITE_KEY&#x27;;
-function check_(key){
+<h3>1. Prepare your player</h3>
+<label for="folder">Drive folder ID</label>
+<input id="folder" placeholder="The part after /folders/ and before ?" autocomplete="off" spellcheck="false">
+<label for="key">Invite key</label>
+<input id="key" placeholder="Generate a random key or enter your own" autocomplete="off" spellcheck="false">
+<button id="generate" type="button">Generate random key</button>
+<p id="hint" role="status"></p>
+<textarea id="scriptBody" hidden readonly>function check_(key){
  if(key!==KEY)throw Error(&#x27;Invite required&#x27;);
 }
 function allowed_(f){
@@ -105,28 +109,66 @@ function refresh(){
 el(&#x27;refresh&#x27;).onclick=refresh;refresh()
 &lt;/script&gt;&lt;/body&gt;&lt;/html&gt;`).setTitle(&#x27;Muzi&#x27;).addMetaTag(&#x27;viewport&#x27;,&#x27;width=device-width, initial-scale=1&#x27;);
 }
-function myInvite_(){
- const base=ScriptApp.getService().getUrl();
- if(!base)throw Error(&#x27;Deploy the web app first&#x27;);
- console.log(base+&#x27;?k=&#x27;+KEY);
-}
-</textarea><button onclick="copyField('code',this)">Copy code</button>
+</textarea>
+<label for="code">Apps Script code</label>
+<textarea id="code" readonly rows="6" spellcheck="false"></textarea>
+<button id="copyCode" disabled onclick="copyField('code',this)">Copy code</button>
 <h3>2. <a href="https://script.google.com/home/projects/create" target=_blank rel=noreferrer>Open Google Apps Script ↗</a></h3>
-Use OWNER_EMAIL. Replace all of Code.gs with the copied code. Save. Choose <b>Deploy → New deployment → Select type ⚙ → Web app</b>. Set Execute as <b>Me</b> and Who has access <b>Anyone</b>. Deploy and review the requested Drive permissions before authorizing. Google may request read access across Drive. The code filters by your chosen folder. If anonymous access is disabled this setup cannot serve signed-out users.
+Sign in as the Drive folder owner. Replace all of Code.gs with the copied code. Save. Choose <b>Deploy → New deployment → Select type ⚙ → Web app</b>. Set Execute as <b>Me</b> and Who has access <b>Anyone</b>. Deploy and review the requested Drive permissions before authorizing. Google may request read access across Drive. The code filters by your chosen folder. If anonymous access is disabled this setup cannot serve signed-out users.
 <h3>3. Create invite</h3>
-Paste the Web app URL ending in /exec. This page processes it locally.
+<label for="url">Web app URL ending in /exec</label>
 <input id=url placeholder="https://script.google.com/macros/s/…/exec">
+<p id="urlHint" role="status"></p>
+<label for="invite">Private invite URL</label>
 <textarea id=invite readonly rows=4 placeholder="Your invite appears here"></textarea>
 <button id=copy disabled onclick="copyField('invite',this)">Copy invite</button> <a id=test hidden target=_blank rel=noreferrer>Open Muzi ↗</a>
 <p>Test in a signed-out window before sharing. Share only the full invite including ?k=. To disable the link archive the deployment in Manage deployments.</p>
 <script>
-function copyField(id,b){const f=document.getElementById(id);f.select();b.textContent=document.execCommand('copy')?'Copied':'Press Ctrl+C'}
-document.getElementById('url').oninput=e=>{
-const u=e.target.value.trim(),ok=/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)
-const v=ok?u+'?k=YOUR_INVITE_KEY':''
-document.getElementById('invite').value=v
-document.getElementById('copy').disabled=!ok
-document.getElementById('test').hidden=!ok
-document.getElementById('test').href=v
+const field=id=>document.getElementById(id)
+const body=field('scriptBody').value
+function build(){
+  const folder=field('folder').value.trim()
+  const key=field('key').value.trim()
+  const url=field('url').value.trim().replace(/\/$/,'')
+  const validFolder=/^[\w-]+$/.test(folder)
+  // The embedded Apps Script also inserts this key into a quoted JS string.
+  const validKey=/^[A-Za-z0-9._~-]{16,128}$/.test(key)
+  const ready=validFolder&&validKey
+  const deployed=/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)
+  field('code').value=ready?'const FOLDER='+JSON.stringify(folder)+';\nconst KEY='+JSON.stringify(key)+';\n'+body:''
+  field('copyCode').disabled=!ready
+  field('copyCode').textContent='Copy code'
+  field('hint').textContent=!validFolder?'Enter the folder ID from your Drive link.':
+    !validKey?'Generate a key or enter 16–128 letters, numbers or . _ ~ -':
+    'Copy this code into Apps Script. If you change either value, update the deployment too.'
+  const invite=ready&&deployed?url+'?k='+encodeURIComponent(key):''
+  field('invite').value=invite
+  field('urlHint').textContent=url&&!deployed?'Use the full Google Apps Script deployment URL ending in /exec.':''
+  field('copy').textContent='Copy invite'
+  field('copy').disabled=!invite
+  field('test').hidden=!invite
+  if(invite)field('test').href=invite
+  else field('test').removeAttribute('href')
 }
+async function copyField(id,button){
+  const source=field(id)
+  const text=source.value
+  if(!text)return
+  try{
+    await navigator.clipboard.writeText(text)
+    if(source.value===text)button.textContent='Copied'
+  }catch{
+    source.focus()
+    source.select()
+    source.setSelectionRange(0,source.value.length)
+    button.textContent='Selected · Press Ctrl+C or use Copy'
+  }
+}
+field('generate').onclick=()=>{
+  const bytes=crypto.getRandomValues(new Uint8Array(24))
+  field('key').value=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+  build()
+}
+for(const id of ['folder','key','url'])field(id).addEventListener('input',build)
+build()
 </script>
