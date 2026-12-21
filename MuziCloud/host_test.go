@@ -79,3 +79,26 @@ func TestAlbum(t *testing.T) {
 		t.Log("Full read", res.Body.Len(), time.Since(start))
 	}
 }
+
+func TestDriveAuth(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "muzi-drive.json")
+	token := `{"refresh_token":"test"}`
+	if value, err := driveAuth(file, token); err != nil || value != "token = "+token {
+		t.Fatal("missing token fallback")
+	}
+	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driveAuth(file, token); err == nil {
+		t.Fatal("invalid secret must not fall back")
+	}
+	sample := `{"type":"service_account","client_email":"reader@example.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----","token_uri":"https://oauth2.googleapis.com/token"}`
+	if err := os.WriteFile(file, []byte(sample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{"", token} {
+		if value, err := driveAuth(file, old); err != nil || value != "service_account_file = "+file {
+			t.Fatal("service account selection failed")
+		}
+	}
+}
