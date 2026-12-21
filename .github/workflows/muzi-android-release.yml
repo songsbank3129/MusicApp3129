@@ -52,3 +52,13 @@ jobs:
           gh release download "$tag" --pattern "$apk" --dir "$RUNNER_TEMP/verified"
           cmp "$apk" "$RUNNER_TEMP/verified/$apk"
           gh release edit "$tag" --draft=false --latest
+      - name: Signal live Muzi clients after publication
+        working-directory: android-release
+        run: |
+          set -euo pipefail
+          version="$(cat version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          # Only a public version hint. Phones independently verify the GitHub release and APK.
+          curl --fail --silent --show-error --retry 3 --retry-all-errors --connect-timeout 8 --max-time 20 \
+            -H 'Content-Type: text/plain' --data-binary "muzi-v$version" \
+            'https://ntfy.sh/muzi-android-cea1e6b0a17526955c73df8063c04d54' | jq -e --arg msg "muzi-v$version" '.event=="message" and .message==$msg' >/dev/null
