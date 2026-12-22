@@ -46,10 +46,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Install Android 35 and demo audio tools
+      - name: Install Android 35 using the runner SDK
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Install demo audio tools
+        if: steps.signing.outputs.mode == 'ci'
+        run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg python3-numpy zip
 
@@ -84,21 +86,8 @@ jobs:
         if: steps.signing.outputs.mode == 'offline'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # An operator stages only signed APKs on a draft targeting this commit.
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -e --arg tag "$RELEASE_TAG" --arg sha "$GITHUB_SHA" \
-              '.[] | select(.tag_name == $tag and .target_commitish == $sha)' > "$RUNNER_TEMP/release.json"
-          meta="$RUNNER_TEMP/release.json"
-          jq -r .body "$meta" > "$RUNNER_TEMP/offline-notes"
-          grep -Fxq 'Android package: com.songsbank.muzi' "$RUNNER_TEMP/offline-notes"
-          code=$(sed -nE 's/^Android versionCode: ([0-9]+)\r?$/\1/p' "$RUNNER_TEMP/offline-notes")
-          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]]
-          id=$(jq -er '.assets[] | select(.name == "Muzi.apk") | .id' "$meta")
-          [[ "$id" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -H 'Accept: application/octet-stream' > MuziAndroid/Muzi.apk
-          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+        working-directory: MuziAndroid
+        run: bash ci-offline.sh
 
       - name: Generate the two demo clips
         if: steps.signing.outputs.mode == 'ci'
@@ -158,6 +147,19 @@ jobs:
           name: Muzi-${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}
           path: MuziAndroid/Muzi.apk
           if-no-files-found: error
+
+      - name: Attach verified offline APKs to the draft
+        if: steps.signing.outputs.mode == 'offline'
+        working-directory: MuziAndroid
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for name in Muzi.apk "Muzi-$RELEASE_TAG.apk"; do
+            if [[ -f "$RUNNER_TEMP/$name.upload" ]]; then
+              gh release upload "$RELEASE_TAG" "$name"
+            fi
+          done
 
       - name: Publish the native APK
         if: steps.signing.outputs.mode == 'ci'
