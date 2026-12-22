@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +31,7 @@ type File struct {
 	Path     string
 	Size     int64
 	MimeType string
+	ModTime  string
 }
 
 var mu sync.RWMutex
@@ -39,10 +42,111 @@ var config, root, key string
 func args() []string {
 	return []string{"--config", config, "--drive-root-folder-id", root, "--drive-skip-shortcuts"}
 }
+
+// The scan loop is serial. Only keep results for unchanged files from the last scan.
+var probes = make(map[File]string)
+
+func audioType(ctx context.Context, f File, next map[File]string) string {
+	if f.Size <= 0 || !filepath.IsLocal(f.Path) || filepath.Clean(f.Path) != f.Path {
+		return ""
+	}
+	kind, _, _ := mime.ParseMediaType(f.MimeType)
+	if strings.HasPrefix(kind, "audio/") {
+		return kind
+	}
+	if kind != "application/octet-stream" && f.MimeType != "" {
+		return ""
+	}
+	// Drive may know neither an extension nor a MIME type. Do not expose
+	// arbitrary binary files as audio. Inspect a bounded prefix via the read-only mount.
+	if typ, ok := probes[f]; ok && f.ModTime != "" {
+		next[f] = typ
+		return typ
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	sample, err := readPrefix(ctx, f)
+	if err != nil {
+		// Retry transient failures on the next scan.
+		return ""
+	}
+	typ := sniffAudio(sample)
+	next[f] = typ
+	return typ
+}
+
+func readPrefix(ctx context.Context, f File) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	n := min(f.Size, int64(4096))
+	target := url.URL{Scheme: "http", Host: loopback, Path: "/" + f.Path}
+	req, err := http.NewRequestWithContext(ctx, "GET", target.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", n-1))
+	res, err := audioClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 206 || res.ContentLength != n || res.Header.Get("Content-Range") != fmt.Sprintf("bytes 0-%d/%d", n-1, f.Size) {
+		return nil, fmt.Errorf("unexpected probe response")
+	}
+	b := make([]byte, n)
+	_, err = io.ReadFull(res.Body, b)
+	return b, err
+}
+
+func sniffAudio(b []byte) string {
+	if len(b) < 12 {
+		return ""
+	}
+	switch {
+	case bytes.HasPrefix(b, []byte("ID3")) && b[3] >= 2 && b[3] <= 4 && (b[6]|b[7]|b[8]|b[9]) < 128:
+		return "audio/mpeg"
+	case bytes.HasPrefix(b, []byte("fLaC")) && b[4]&127 == 0 && b[7] == 34:
+		return "audio/flac"
+	case string(b[4:12]) == "ftypM4A ":
+		return "audio/mp4"
+	case string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE":
+		return "audio/wav"
+	case string(b[:4]) == "OggS" && (bytes.Contains(b, []byte("OpusHead")) || bytes.Contains(b, []byte("\x01vorbis"))):
+		return "audio/ogg"
+	}
+	// Untagged MP3: require two consecutive Layer III frames, not just a sync byte.
+	frame := mp3FrameSize(b)
+	if frame > 0 && frame+4 <= len(b) && mp3FrameSize(b[frame:]) > 0 &&
+		b[1]&0xfe == b[frame+1]&0xfe && b[2]&12 == b[frame+2]&12 {
+		return "audio/mpeg"
+	}
+	return ""
+}
+
+func mp3FrameSize(b []byte) int {
+	if len(b) < 4 || b[0] != 255 || b[1]&0xe6 != 0xe2 {
+		return 0
+	}
+	version, rate, index := b[1]>>3&3, b[2]>>2&3, b[2]>>4
+	if version == 1 || rate == 3 || index == 0 || index == 15 {
+		return 0
+	}
+	hz := [...]int{44100, 48000, 32000}[rate]
+	kbps := [...]int{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320}[index]
+	if version != 3 {
+		kbps = [...]int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160}[index]
+	}
+	if version == 0 {
+		hz /= 2
+	}
+	return 144000*kbps/hz + int(b[2]>>1&1)
+}
+
 func scan() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	c := exec.CommandContext(ctx, "rclone", append(args(), "lsjson", "muziread:", "-R", "--files-only", "--include-from", "audio.txt", "--ignore-case")...)
+	c := exec.CommandContext(ctx, "rclone", append(args(), "lsjson", "muziread:", "-R", "--files-only", "--drive-skip-gdocs")...)
 	c.Stderr = os.Stderr
 	data, e := c.Output()
 	if e != nil {
@@ -52,6 +156,10 @@ func scan() error {
 	if err := json.Unmarshal(data, &items); err != nil {
 		return err
 	}
+	// A large number of unknown files must not stall normal library updates.
+	probeCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	next := make(map[File]string)
 	m := map[string]File{}
 	ts := []Track{}
 	covers := map[string]string{}
@@ -63,13 +171,18 @@ func scan() error {
 		}
 	}
 	for _, f := range items {
-		if f.Size <= 0 || !strings.HasPrefix(f.MimeType, "audio/") {
+		f.MimeType = audioType(probeCtx, f, next)
+		if f.MimeType == "" {
 			continue
 		}
 		id := fmt.Sprintf("%x", sha256.Sum256([]byte(f.Path)))
 		m[id] = f
 		ts = append(ts, Track{id, f.Path, covers[filepath.Dir(f.Path)]})
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	probes = next
 	mu.Lock()
 	files = m
 	tracks = ts
