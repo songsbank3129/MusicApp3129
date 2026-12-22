@@ -33,9 +33,10 @@ final class ReleaseInfo {
         String notes = release.optString("body", "");
         Matcher pkg = PACKAGE.matcher(notes);
         boolean marked = pkg.find();
-        if (marked && !packageName.equals(pkg.group(1))) return null;
+        boolean studio = "com.songsbank.muzistudio".equals(packageName);
+        if (!studio && marked && !packageName.equals(pkg.group(1))) return null;
         Matcher code = CODE.matcher(notes);
-        if (marked && code.find()) {
+        if (!studio && marked && code.find()) {
             if (Long.parseLong(code.group(1)) <= installedCode) return null;
         } else if (!newerName(tag, installed)) return null;
 
@@ -45,11 +46,12 @@ final class ReleaseInfo {
             String name = asset.optString("name");
             if (!name.toLowerCase(Locale.ROOT).endsWith(".apk")) continue;
             // The separate Studio publisher uses Muzi-v<version>.apk in this repository.
-            if (!marked && name.equals("Muzi-" + tag + ".apk")) return null;
+            if (studio != name.equals("Muzi-" + tag + ".apk")) continue;
+            if (!studio && marked && !"Muzi.apk".equals(name)) continue;
             URL url = new URL(asset.getString("browser_download_url"));
             String path = "/" + REPO + "/releases/download/" + tag + "/";
             if (!safeUrl(url) || !"github.com".equalsIgnoreCase(url.getHost())
-                    || !url.getPath().startsWith(path) || url.getPath().contains("/../")
+                    || !url.getPath().equals(path + name) || url.getPath().contains("/../")
                     || !url.getPath().toLowerCase(Locale.ROOT).endsWith(".apk")) {
                 throw new IOException("Unexpected release URL");
             }

@@ -13,7 +13,7 @@ if ! [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ && "$VERSION_CODE" -le 2100000000 &
  exit 1
 fi
 sed -E "s/android:versionCode=\"[^\"]*\"/android:versionCode=\"$VERSION_CODE\"/; s/android:versionName=\"[^\"]*\"/android:versionName=\"$VERSION_NAME\"/" AndroidManifest.xml > "$D/AndroidManifest.xml"
-sources=("$D/Main.java" PlaybackService.java AppUpdater.java ReleaseInfo.java InstallReceiver.java)
+sources=("$D/Main.java" PlaybackService.java LaunchIntro.java AppUpdater.java ReleaseInfo.java InstallReceiver.java)
 # Restrict the value interpolated into Java source. Main checks the parsed URI.
 server_pattern='^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[A-Za-z0-9._~%/+@:=,;-]*)?$'
 [[ -z "${SERVER:-}" || "$SERVER" =~ $server_pattern ]]

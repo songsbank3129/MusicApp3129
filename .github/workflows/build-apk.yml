@@ -24,21 +24,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Check signing configuration
+      - name: Select signing mode
+        id: signing
         env:
           HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
           HAS_PASSWORD: ${{ secrets.SIGN_PASS != '' }}
         run: |
-          missing=0
-          if [[ "$HAS_KEYSTORE" != true ]]; then
-            echo "::error::KEYSTORE_BASE64 is unavailable to this workflow"
-            missing=1
+          if [[ "$HAS_KEYSTORE" == true && "$HAS_PASSWORD" == true ]]; then
+            echo "mode=ci" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "mode=offline" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=check" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing credentials unavailable. Checking sources only. No APK will be published."
           fi
-          if [[ "$HAS_PASSWORD" != true ]]; then
-            echo "::error::SIGN_PASS is unavailable to this workflow"
-            missing=1
-          fi
-          exit "$missing"
 
       - uses: actions/checkout@v4
         with:
@@ -71,12 +70,38 @@ jobs:
             echo 'Invalid release version' >&2
             exit 1
           }
-          # Version 1 is the original manifest build. Re-runs retain their code.
-          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))" >> "$GITHUB_ENV"
+          # Reserve codes through 260 for the initial offline release.
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 260))" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
+      - name: Compile unsigned sources
+        if: steps.signing.outputs.mode != 'ci'
+        working-directory: MuziAndroid
+        run: bash build.sh --check
+
+      - name: Verify offline-signed release
+        if: steps.signing.outputs.mode == 'offline'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # An operator stages only signed APKs on a draft targeting this commit.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$RELEASE_TAG" --arg sha "$GITHUB_SHA" \
+              '.[] | select(.tag_name == $tag and .target_commitish == $sha)' > "$RUNNER_TEMP/release.json"
+          meta="$RUNNER_TEMP/release.json"
+          jq -r .body "$meta" > "$RUNNER_TEMP/offline-notes"
+          grep -Fxq 'Android package: com.songsbank.muzi' "$RUNNER_TEMP/offline-notes"
+          code=$(sed -nE 's/^Android versionCode: ([0-9]+)\r?$/\1/p' "$RUNNER_TEMP/offline-notes")
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]]
+          id=$(jq -er '.assets[] | select(.name == "Muzi.apk") | .id' "$meta")
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -H 'Accept: application/octet-stream' > MuziAndroid/Muzi.apk
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+
       - name: Generate the two demo clips
+        if: steps.signing.outputs.mode == 'ci'
         working-directory: MuziAndroid
         run: |
           mkdir -p assets
@@ -84,6 +109,7 @@ jobs:
           test -s assets/0.mp3 && test -s assets/1.mp3
 
       - name: Decode signing key
+        if: steps.signing.outputs.mode == 'ci'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
@@ -98,6 +124,7 @@ jobs:
           test -s "$RUNNER_TEMP/muzi-signing.jks"
 
       - name: Build and verify signed APK
+        if: steps.signing.outputs.mode == 'ci'
         working-directory: MuziAndroid
         env:
           SIGN_PASS: ${{ secrets.SIGN_PASS }}
@@ -107,7 +134,17 @@ jobs:
           : "${SIGN_PASS:?Configure SIGN_PASS in Actions secrets}"
           export KEYSTORE="$RUNNER_TEMP/muzi-signing.jks"
           bash build.sh
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Muzi.apk > "$RUNNER_TEMP/badging"
+
+      - name: Verify native signer and manifest
+        if: steps.signing.outputs.mode != 'check'
+        working-directory: MuziAndroid
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs Muzi.apk > "$RUNNER_TEMP/certs"
+          signer=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs")
+          [[ "$signer" == e63b317116f17e2fd751dc30198cf5092a5bf3660db614cb1fb36a5df459868f ]]
+          "$tools/aapt" dump badging Muzi.apk > "$RUNNER_TEMP/badging"
           grep -F "package: name='com.songsbank.muzi' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/badging"
           git diff --exit-code -- AndroidManifest.xml Main.java
 
@@ -116,12 +153,14 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/muzi-signing.jks"
 
       - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.mode != 'check'
         with:
           name: Muzi-${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}
           path: MuziAndroid/Muzi.apk
           if-no-files-found: error
 
       - name: Publish the native APK
+        if: steps.signing.outputs.mode == 'ci'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -140,6 +179,11 @@ jobs:
               echo "Tag belongs to another release. Choose a distinct version." >&2
               exit 1
             }
+            # Preserve companion assets and release notes on combined releases.
+            if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -E '^Muzi-v.*[.]apk$'; then
+              echo "Use a new tag instead of replacing a paired Studio release." >&2
+              exit 1
+            fi
           else
             gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
               --title "Muzi Android $VERSION_NAME" --notes-file "$notes"

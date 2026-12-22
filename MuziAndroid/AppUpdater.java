@@ -27,7 +27,13 @@ final class AppUpdater {
     private boolean checked;
     private String notice;
 
-    AppUpdater(Main activity) { this.activity = activity; }
+    AppUpdater(Main activity) { this(activity, true); }
+
+    // Studio already has its own on-launch check and live notification channel.
+    AppUpdater(Main activity, boolean checkOnLaunch) {
+        this.activity = activity;
+        checked = !checkOnLaunch;
+    }
 
     void onPause() {
         if (active != null) active.setVisible(false);
@@ -86,7 +92,7 @@ final class AppUpdater {
                     if (active != job) return;
                     active = null;
                     if (found == null) {
-                        if (job.manual) toast("No newer native Muzi APK is available.");
+                        if (job.manual) toast("Muzi is up to date.");
                     } else if (activity.resumed) showOffer(found);
                     else offer = found;
                 });
