@@ -24,16 +24,19 @@ final class LaunchIntro extends FrameLayout {
         setClickable(true);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xff203125, 0xff101215});
+                new int[]{0xff20443b, 0xff091918});
         background.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         background.setGradientRadius(320 * getResources().getDisplayMetrics().density);
         setBackground(background);
         mark = new LinearLayout(owner);
         mark.setOrientation(LinearLayout.VERTICAL);
         mark.setGravity(Gravity.CENTER);
-        mark.addView(label("Muzi", 55, 0xfff5faef, -0.055f));
-        signature = label("js", 17, 0xffcbff68, 0.12f);
-        mark.addView(signature);
+        TextView brand = label("Muzi", 55, 0xfffff9eb, -0.04f);
+        mark.addView(brand, new LinearLayout.LayoutParams(-2, -2));
+        signature = label("js", 18, 0xffffdc94, 0.055f);
+        mark.addView(signature, new LinearLayout.LayoutParams(-1, -2));
+        signature.setScaleX(.74f);
+        signature.setScaleY(.74f);
         addView(mark, new LayoutParams(-2, -2, Gravity.CENTER));
         mark.setAlpha(0);
         mark.setScaleX(.9f);
@@ -46,6 +49,7 @@ final class LaunchIntro extends FrameLayout {
     private TextView label(String text, int size, int color, float spacing) {
         TextView v = new TextView(getContext());
         v.setText(text);
+        v.setGravity(Gravity.CENTER);
         v.setTextColor(color);
         v.setTextSize(size);
         v.setIncludeFontPadding(false);
@@ -57,10 +61,12 @@ final class LaunchIntro extends FrameLayout {
     private void begin() {
         if (closed) return;
         if (!ValueAnimator.areAnimatorsEnabled()) { finish(); return; }
-        mark.animate().alpha(1).scaleX(1).scaleY(1).setDuration(480)
+        mark.setTranslationY(12 * getResources().getDisplayMetrics().density);
+        mark.animate().translationY(0).alpha(1).scaleX(1).scaleY(1).setDuration(480)
                 .setInterpolator(new DecelerateInterpolator()).start();
         signature.setTranslationY(6 * getResources().getDisplayMetrics().density);
-        signature.animate().translationY(0).alpha(1).setStartDelay(250).setDuration(360).start();
+        signature.animate().translationY(0).alpha(1).scaleX(1f).scaleY(1f)
+                .setInterpolator(new DecelerateInterpolator()).setStartDelay(225).setDuration(455).start();
         animate().alpha(0).setStartDelay(1020).setDuration(260).withEndAction(this::finish).start();
         postDelayed(timeout, 1550);
         new Thread(this::playChime, "Muzi-intro").start();
