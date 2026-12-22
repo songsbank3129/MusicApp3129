@@ -72,8 +72,8 @@ jobs:
             echo 'Invalid release version' >&2
             exit 1
           }
-          # Reserve codes through 280 for offline releases.
-          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 280))" >> "$GITHUB_ENV"
+          # Reserve codes through 290 for offline releases.
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 290))" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
